@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2563eb">
+<title>Capture GTD</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>&#128229;</text></svg>">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Roboto, "Segoe UI", sans-serif; margin: 0;
+         background: Canvas; color: CanvasText; }
+  main { max-width: 30rem; margin: 0 auto; padding: 1.25rem; }
+  h1 { font-size: 1.3rem; display: flex; align-items: center; gap: .5rem; }
+  label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
+  input, textarea { width: 100%; font-size: 1.1rem; padding: .7rem .8rem;
+    border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+    border-radius: .6rem; background: Field; color: FieldText; }
+  button { width: 100%; margin-top: 1.25rem; font-size: 1.15rem; font-weight: 600;
+    padding: .85rem; border: 0; border-radius: .6rem;
+    background: #2563eb; color: #fff; }
+  button:active { opacity: .8; }
+  button:disabled { opacity: .5; }
+  .banner { padding: .7rem .9rem; border-radius: .6rem; font-weight: 600; }
+  .banner.ok { background: #dcfce7; color: #14532d; }
+  .banner.err { background: #fee2e2; color: #7f1d1d; }
+  @media (prefers-color-scheme: dark) {
+    .banner.ok { background: #14532d; color: #dcfce7; }
+    .banner.err { background: #7f1d1d; color: #fee2e2; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>&#128229; Capture GTD</h1>
+  <p id="banner" class="banner" hidden></p>
+  <form id="form">
+    <label for="title">Quoi ?</label>
+    <input id="title" name="title" required maxlength="500" autofocus
+           autocomplete="off" placeholder="Ex. : Appeler le garagiste">
+    <label for="note">Note (facultatif)</label>
+    <textarea id="note" name="note" rows="3"></textarea>
+    <button id="send" type="submit">Capturer</button>
+  </form>
+</main>
+<script>
+// La page envoie les captures à la fonction Supabase « capture ».
+// Le code secret n'est PAS dans cette page : il est lu dans le fragment
+// de l'adresse (la partie après #, jamais transmise aux serveurs).
+// Adresse à enregistrer sur le téléphone : .../#k=<code secret>
+const FUNCTION_URL = "https://bwihmyhfcaqdoarlpdpk.supabase.co/functions/v1/capture";
+
+const secret = new URLSearchParams(location.hash.slice(1)).get("k") || "";
+const form = document.getElementById("form");
+const banner = document.getElementById("banner");
+const button = document.getElementById("send");
+
+function show(kind, message) {
+  banner.textContent = message;
+  banner.className = "banner " + kind;
+  banner.hidden = false;
+}
+
+if (!secret) {
+  show("err", "Code secret manquant : ouvrez la page via l'adresse complète (…#k=…).");
+  button.disabled = true;
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  button.disabled = true;
+  button.textContent = "Envoi…";
+  try {
+    const res = await fetch(FUNCTION_URL + "?k=" + encodeURIComponent(secret), {
+      method: "POST",
+      body: new FormData(form),
+    });
+    if (res.ok) {
+      show("ok", "✓ Capturé — la tâche arrivera dans l'Inbox du Mac");
+      form.reset();
+      document.getElementById("title").focus();
+    } else {
+      const data = await res.json().catch(() => null);
+      show("err", (data && data.error) || "Échec de l'envoi (HTTP " + res.status + ")");
+    }
+  } catch {
+    show("err", "Pas de réseau — réessayez.");
+  }
+  button.disabled = false;
+  button.textContent = "Capturer";
+});
+</script>
+</body>
+</html>
