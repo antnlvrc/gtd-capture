@@ -13,11 +13,16 @@
          background: Canvas; color: CanvasText; }
   main { max-width: 30rem; margin: 0 auto; padding: 1.25rem; }
   h1 { font-size: 1.3rem; display: flex; align-items: center; gap: .5rem; }
+  nav { display: flex; gap: .5rem; margin-bottom: 1rem; }
+  .tab { flex: 1; font-size: 1rem; font-weight: 600; padding: .6rem;
+    border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
+    border-radius: .6rem; background: transparent; color: CanvasText; }
+  .tab.active { background: #2563eb; color: #fff; border-color: #2563eb; }
   label { display: block; font-weight: 600; margin: 1rem 0 .35rem; }
   input, textarea { width: 100%; font-size: 1.1rem; padding: .7rem .8rem;
     border: 1px solid color-mix(in srgb, CanvasText 25%, transparent);
     border-radius: .6rem; background: Field; color: FieldText; }
-  button { width: 100%; margin-top: 1.25rem; font-size: 1.15rem; font-weight: 600;
+  button.primary { width: 100%; margin-top: 1.25rem; font-size: 1.15rem; font-weight: 600;
     padding: .85rem; border: 0; border-radius: .6rem;
     background: #2563eb; color: #fff; }
   button:active { opacity: .8; }
@@ -25,27 +30,51 @@
   .banner { padding: .7rem .9rem; border-radius: .6rem; font-weight: 600; }
   .banner.ok { background: #dcfce7; color: #14532d; }
   .banner.err { background: #fee2e2; color: #7f1d1d; }
+  .muted { color: color-mix(in srgb, CanvasText 55%, transparent); font-size: .9rem; }
+  .contexte { font-size: 1rem; font-weight: 700; margin: 1.1rem 0 .4rem; }
+  .item { padding: .6rem .75rem; margin-bottom: .4rem; border-radius: .6rem;
+    background: color-mix(in srgb, CanvasText 6%, transparent); }
+  .item .titre { font-weight: 500; }
+  .item .infos { font-size: .85rem; margin-top: .15rem;
+    color: color-mix(in srgb, CanvasText 60%, transparent); }
+  .retard { color: #dc2626; font-weight: 600; }
   @media (prefers-color-scheme: dark) {
     .banner.ok { background: #14532d; color: #dcfce7; }
     .banner.err { background: #7f1d1d; color: #fee2e2; }
+    .retard { color: #f87171; }
   }
 </style>
 </head>
 <body>
 <main>
   <h1>&#128229; Capture GTD</h1>
-  <p id="banner" class="banner" hidden></p>
-  <form id="form">
-    <label for="title">Quoi ?</label>
-    <input id="title" name="title" required maxlength="500" autofocus
-           autocomplete="off" placeholder="Ex. : Appeler le garagiste">
-    <label for="note">Note (facultatif)</label>
-    <textarea id="note" name="note" rows="3"></textarea>
-    <button id="send" type="submit">Capturer</button>
-  </form>
+  <nav>
+    <button id="tab-capture" class="tab active" type="button">Capturer</button>
+    <button id="tab-liste" class="tab" type="button">Mes actions</button>
+  </nav>
+
+  <section id="vue-capture">
+    <p id="banner" class="banner" hidden></p>
+    <form id="form">
+      <label for="title">Quoi ?</label>
+      <input id="title" name="title" required maxlength="500" autofocus
+             autocomplete="off" placeholder="Ex. : Appeler le garagiste">
+      <label for="note">Note (facultatif)</label>
+      <textarea id="note" name="note" rows="3"></textarea>
+      <button id="send" class="primary" type="submit">Capturer</button>
+    </form>
+  </section>
+
+  <section id="vue-liste" hidden>
+    <p id="liste-statut" class="muted"></p>
+    <div id="liste-contenu"></div>
+    <button id="actualiser" class="primary" type="button">Actualiser</button>
+  </section>
 </main>
 <script>
-// La page envoie les captures à la fonction Supabase « capture ».
+// La page parle à la fonction Supabase « capture » :
+//   POST                → enregistre une capture
+//   GET ?view=listes    → photo des Prochaines actions publiée par le Mac
 // Le code secret n'est PAS dans cette page : il est lu dans le fragment
 // de l'adresse (la partie après #, jamais transmise aux serveurs).
 // Adresse à enregistrer sur le téléphone : .../#k=<code secret>
@@ -90,6 +119,105 @@ form.addEventListener("submit", async (event) => {
   button.disabled = false;
   button.textContent = "Capturer";
 });
+
+// ----- Onglets -----
+const vues = {
+  capture: document.getElementById("vue-capture"),
+  liste: document.getElementById("vue-liste"),
+};
+const onglets = {
+  capture: document.getElementById("tab-capture"),
+  liste: document.getElementById("tab-liste"),
+};
+
+function afficher(nom) {
+  for (const cle of Object.keys(vues)) {
+    vues[cle].hidden = cle !== nom;
+    onglets[cle].classList.toggle("active", cle === nom);
+  }
+  if (nom === "liste") chargerListe();
+}
+onglets.capture.addEventListener("click", () => afficher("capture"));
+onglets.liste.addEventListener("click", () => afficher("liste"));
+document.getElementById("actualiser").addEventListener("click", chargerListe);
+
+// ----- Consultation des Prochaines actions -----
+const statut = document.getElementById("liste-statut");
+const contenu = document.getElementById("liste-contenu");
+
+function ilYA(isoDate) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(isoDate)) / 60000));
+  if (minutes < 1) return "à l'instant";
+  if (minutes < 60) return "il y a " + minutes + " min";
+  const heures = Math.round(minutes / 60);
+  if (heures < 24) return "il y a " + heures + " h";
+  return "il y a " + Math.round(heures / 24) + " j";
+}
+
+function chargerListe() {
+  statut.textContent = "Chargement…";
+  contenu.replaceChildren();
+  fetch(FUNCTION_URL + "?k=" + encodeURIComponent(secret) + "&view=listes")
+    .then((res) => res.json())
+    .then((data) => {
+      if (!data.payload) {
+        statut.textContent = "Rien de publié pour l'instant — ouvrez l'app GTD sur le Mac.";
+        return;
+      }
+      statut.textContent = "Mis à jour " + ilYA(data.updated_at) +
+        " · " + data.payload.nextActions.length + " action(s)";
+      afficherActions(data.payload.nextActions);
+    })
+    .catch(() => { statut.textContent = "Pas de réseau — réessayez."; });
+}
+
+function afficherActions(actions) {
+  if (actions.length === 0) {
+    statut.textContent += " — tout est fait 🎉";
+    return;
+  }
+  // Groupe par contexte (@courses, @ordinateur…), « Sans contexte » à la fin.
+  const groupes = new Map();
+  for (const action of actions) {
+    const cle = action.context || "Sans contexte";
+    if (!groupes.has(cle)) groupes.set(cle, []);
+    groupes.get(cle).push(action);
+  }
+  const cles = [...groupes.keys()].sort((a, b) =>
+    (a === "Sans contexte") - (b === "Sans contexte") || a.localeCompare(b, "fr"));
+
+  const aujourdHui = new Date().toISOString().slice(0, 10);
+  for (const cle of cles) {
+    const titre = document.createElement("p");
+    titre.className = "contexte";
+    titre.textContent = cle;
+    contenu.appendChild(titre);
+
+    for (const action of groupes.get(cle)) {
+      const item = document.createElement("div");
+      item.className = "item";
+      const titreTache = document.createElement("div");
+      titreTache.className = "titre";
+      titreTache.textContent = action.title;
+      item.appendChild(titreTache);
+
+      const infos = [];
+      if (action.project) infos.push("📁 " + action.project);
+      if (action.dueDate) {
+        const jolie = new Date(action.dueDate + "T00:00:00")
+          .toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
+        infos.push((action.dueDate < aujourdHui ? "⚠️ en retard · " : "📅 ") + jolie);
+      }
+      if (infos.length > 0) {
+        const ligne = document.createElement("div");
+        ligne.className = "infos" + (action.dueDate && action.dueDate < aujourdHui ? " retard" : "");
+        ligne.textContent = infos.join("  ·  ");
+        item.appendChild(ligne);
+      }
+      contenu.appendChild(item);
+    }
+  }
+}
 </script>
 </body>
 </html>
